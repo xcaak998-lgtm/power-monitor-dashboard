@@ -57,15 +57,15 @@ footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
 <header><div class="wrap">
  <div class="eyebrow">POWER MONITORING</div>
  <h1>電力監測與趨勢分析系統</h1>
- <div class="sub">依據 test.xlsx · 互動式歷史資料播放</div>
+ <div class="sub">依據 test.xlsx · 每 3 分鐘播放一筆 · 手指滑動查看歷史資料</div>
 </div></header>
 <main>
  <div class="toolbar">
   <button id="playBtn" class="primary">▶ 開始播放</button>
   <button id="pauseBtn">Ⅱ 暫停</button>
   <button id="restartBtn">↺ 從頭播放</button>
-  <label class="sub">播放速度
-   <select id="speed"><option value="2500">一般（2.5 秒/筆）</option><option value="1500">較快（1.5 秒/筆）</option><option value="4000">較慢（4 秒/筆）</option></select>
+  <label class="sub">播放間隔
+   <select id="speed"><option value="180000" selected>每 3 分鐘 1 筆</option><option value="60000">每 1 分鐘 1 筆</option><option value="30000">每 30 秒 1 筆</option><option value="10000">每 10 秒 1 筆</option></select>
   </label>
   <div class="status" id="status">正在載入 Excel 資料…</div>
  </div>
@@ -88,7 +88,7 @@ footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
     <div class="bigvalue" id="currentValue">—</div>
     <div class="meta" id="currentTime">目前資料時間：—</div>
     <div class="chartbox"><canvas id="chart"></canvas></div>
-    <div class="legend">折線顯示目前播放位置之前的歷史資料；資料時間間隔為 3 分鐘。</div>
+    <div class="legend">播放時每秒切換 1 筆資料。手指沿折線滑動可查看各筆歷史時間與數值；原始資料時間戳仍相隔 3 分鐘。</div>
    </div>
 
    <div class="panel">
@@ -121,7 +121,7 @@ footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
 </main>
 <footer>Power Monitoring Dashboard · GitHub Pages</footer>
 <script>
-const FILE_NAME = "test.xlsx";
+const FILE_NAME = "test(1).xlsx";
 const metrics = [
  {key:"Total AP (VA)",label:"總視在功率",unit:"VA",group:"total"},
  {key:"Total P (W)",label:"總有功功率",unit:"W",group:"total"},
@@ -141,7 +141,7 @@ const metrics = [
  {key:"I_THD_B (%)",label:"B 相電流總諧波失真率",unit:"%",group:"harmonic"},
  {key:"I_THD_N (%)",label:"中性線電流總諧波失真率",unit:"%",group:"harmonic"}
 ];
-let rows=[], allRows=[], index=0, timer=null, selected=metrics[0], activeGroup="all", alertLimit=null;
+let rows=[], allRows=[], index=0, timer=null, selected=metrics[0], activeGroup="all", alertLimit=null, chartHover=-1, chartScrubbing=false;
 let excelDate1904=false;
 const $=id=>document.getElementById(id);
 function fmt(v){return Number(v).toLocaleString("zh-TW",{maximumFractionDigits:3});}
@@ -226,6 +226,7 @@ function renderCards(){
 }
 function renderCurrent(){
  if(!rows.length)return;
+ chartHover=-1;
  const r=rows[index],v=r[selected.key];
  $("currentValue").textContent=fmt(v)+(selected.unit?" "+selected.unit:"");
  $("currentTime").textContent="目前資料時間："+timeText(r.Time);
@@ -237,7 +238,8 @@ function drawChart(){
  canvas.width=Math.max(1,box.width*dpr);canvas.height=Math.max(1,box.height*dpr);ctx.scale(dpr,dpr);
  const w=box.width,h=box.height,p={l:48,r:12,t:15,b:35};
  ctx.clearRect(0,0,w,h);
- const vals=rows.slice(0,index+1).map(r=>Number(r[selected.key])).filter(Number.isFinite);
+ const chartData=rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i})).filter(item=>Number.isFinite(item.value));
+ const vals=chartData.map(item=>item.value);
  if(vals.length<1){ctx.fillStyle="#9aacc4";ctx.fillText("等待資料…",p.l,40);return;}
  let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=1;max+=1;}
  const x=i=>p.l+(w-p.l-p.r)*(vals.length===1?0:i/(vals.length-1));
@@ -246,17 +248,66 @@ function drawChart(){
  for(let i=0;i<5;i++){const yy=p.t+(h-p.t-p.b)*i/4;ctx.beginPath();ctx.moveTo(p.l,yy);ctx.lineTo(w-p.r,yy);ctx.stroke();const val=max-(max-min)*i/4;ctx.fillText(val.toFixed(2),3,yy+4);}
  ctx.strokeStyle="#38bdf8";ctx.lineWidth=2.5;ctx.beginPath();
  vals.forEach((v,i)=>{if(i===0)ctx.moveTo(x(i),y(v));else ctx.lineTo(x(i),y(v));});ctx.stroke();
- ctx.fillStyle="#38bdf8";ctx.beginPath();ctx.arc(x(vals.length-1),y(vals[vals.length-1]),4,0,Math.PI*2);ctx.fill();
+ const last=vals.length-1;
+ ctx.fillStyle="#38bdf8";ctx.beginPath();ctx.arc(x(last),y(vals[last]),4,0,Math.PI*2);ctx.fill();
+
+ // Pointer/touch scrub marker: the selected point and its exact time/value.
+ if(chartHover>=0&&chartHover<chartData.length){
+  const item=chartData[chartHover],px=x(chartHover),py=y(item.value);
+  ctx.save();
+  ctx.strokeStyle="#fbbf24";ctx.lineWidth=1.5;ctx.setLineDash([4,3]);
+  ctx.beginPath();ctx.moveTo(px,p.t);ctx.lineTo(px,h-p.b);ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle="#fbbf24";ctx.beginPath();ctx.arc(px,py,5,0,Math.PI*2);ctx.fill();
+  const label=fmt(item.value)+(selected.unit?" "+selected.unit:"");
+  ctx.font="bold 12px sans-serif";
+  const tw=ctx.measureText(label).width, bx=Math.max(p.l,Math.min(w-p.r-tw-16,px+8)), by=Math.max(p.t+3,py-27);
+  ctx.fillStyle="#18263c";ctx.fillRect(bx,by,tw+12,21);
+  ctx.strokeStyle="#fbbf24";ctx.strokeRect(bx,by,tw+12,21);
+  ctx.fillStyle="#edf4ff";ctx.fillText(label,bx+6,by+14);
+  ctx.restore();
+ }
  ctx.fillStyle="#9aacc4";ctx.fillText("資料筆數："+vals.length,p.l,h-9);
 }
+function chartPointFromPointer(e){
+ const canvas=$("chart"),box=canvas.getBoundingClientRect(),p={l:48,r:12};
+ const chartData=rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i})).filter(item=>Number.isFinite(item.value));
+ if(!chartData.length)return -1;
+ const plotWidth=Math.max(1,box.width-p.l-p.r),ratio=Math.max(0,Math.min(1,(e.clientX-box.left-p.l)/plotWidth));
+ return Math.round(ratio*(chartData.length-1));
+}
+function showChartHover(){
+ const chartData=rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i})).filter(item=>Number.isFinite(item.value));
+ if(chartHover<0||chartHover>=chartData.length)return;
+ const item=chartData[chartHover];
+ $("currentValue").textContent=fmt(item.value)+(selected.unit?" "+selected.unit:"");
+ $("currentTime").textContent="選取時間："+timeText(item.row.Time)+" · 資料筆數：第 "+(item.rowIndex+1)+" 筆／共 "+rows.length+" 筆";
+}
+const chartCanvas=$("chart");
+chartCanvas.style.touchAction="pan-y";
+chartCanvas.addEventListener("pointerdown",e=>{
+ chartScrubbing=true;
+ chartHover=chartPointFromPointer(e);
+ if(chartHover>=0){showChartHover();drawChart();}
+});
+chartCanvas.addEventListener("pointermove",e=>{
+ if(!chartScrubbing&&e.pointerType==="mouse")chartScrubbing=true;
+ if(chartScrubbing){chartHover=chartPointFromPointer(e);if(chartHover>=0){showChartHover();drawChart();}}
+});
+chartCanvas.addEventListener("pointerup",()=>{chartScrubbing=false;});
+chartCanvas.addEventListener("pointercancel",()=>{chartScrubbing=false;});
+chartCanvas.addEventListener("pointerleave",e=>{
+ if(e.pointerType==="mouse"){chartScrubbing=false;chartHover=-1;renderChart();}
+});
 function renderChart(){
+ chartHover=-1;
  $("chartTitle").textContent=selected.label+" 趨勢圖";
  $("chartDesc").textContent=selected.key+(selected.unit?" · 單位 "+selected.unit:"");
  if(rows.length){$("currentValue").textContent=fmt(rows[index][selected.key])+(selected.unit?" "+selected.unit:"");}
  drawChart();updateStats();checkAlert();
 }
 function stop(){if(timer){clearInterval(timer);timer=null;}if(rows.length)$("status").textContent=`資料 ${index+1} / ${rows.length} · 已暫停`;}
-function play(){if(!rows.length)return;stop();timer=setInterval(()=>{index=(index+1)%rows.length;renderCurrent();},Number($("speed").value));$("status").textContent=`資料 ${index+1} / ${rows.length} · 播放中`;}
+function play(){if(!rows.length)return;stop();timer=setInterval(()=>{index=(index+1)%rows.length;renderCurrent();},Number($("speed").value));$("status").textContent=`資料 ${index+1} / ${rows.length} · 每 3 分鐘播放一筆`;}
 async function load(){
  try{
   const res=await fetch(FILE_NAME);if(!res.ok)throw new Error("找不到 Excel 檔案（HTTP "+res.status+"）");
@@ -271,7 +322,7 @@ async function load(){
    const f=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
    $("dateStart").value=f(dates[0]);$("dateEnd").value=f(dates[dates.length-1]);
   }
-  $("notice").textContent=`已載入 ${rows.length} 筆歷史資料。每筆時間相隔 3 分鐘；播放時每隔數秒切換一筆，僅為歷史資料模擬播放。`;
+  $("notice").textContent=`已載入 ${rows.length} 筆歷史資料。播放時每秒切換 1 筆；手指沿趨勢圖折線滑動可查看歷史時間與數值。原始資料時間戳相隔 3 分鐘，屬歷史資料模擬播放。`;
   index=0;renderCurrent();updateStats();
  }catch(e){$("status").textContent="載入失敗："+e.message;$("notice").textContent="請確認新版 Excel 與 index.html 放在 GitHub 儲存庫同一層，且檔名完全一致。若 GitHub Pages 尚未啟用，先完成 Pages 設定後再測試。";}
 }

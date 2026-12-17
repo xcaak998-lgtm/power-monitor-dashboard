@@ -57,7 +57,7 @@ footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
 <header><div class="wrap">
  <div class="eyebrow">POWER MONITORING</div>
  <h1>電力監測與趨勢分析系統</h1>
- <div class="sub">依據 test.xlsx · 每 3 分鐘播放一筆 · 手指滑動查看歷史資料</div>
+ <div class="sub">依據 test.xlsx · 每秒播放一筆 · 手指滑動查看歷史資料</div>
 </div></header>
 <main>
  <div class="toolbar">
@@ -65,7 +65,7 @@ footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
   <button id="pauseBtn">Ⅱ 暫停</button>
   <button id="restartBtn">↺ 從頭播放</button>
   <label class="sub">播放間隔
-   <select id="speed"><option value="180000" selected>每 3 分鐘 1 筆</option><option value="60000">每 1 分鐘 1 筆</option><option value="30000">每 30 秒 1 筆</option><option value="10000">每 10 秒 1 筆</option></select>
+   <select id="speed"><option value="1000" selected>每 1 秒 1 筆</option><option value="2500">每 2.5 秒 1 筆</option><option value="5000">每 5 秒 1 筆</option><option value="10000">每 10 秒 1 筆</option></select>
   </label>
   <div class="status" id="status">正在載入 Excel 資料…</div>
  </div>
@@ -84,7 +84,7 @@ footer{padding:20px;text-align:center;color:var(--muted);font-size:12px}
     <div class="metrics" id="metrics"></div>
    </div>
    <div class="panel">
-    <div class="panelhead"><div><h2 id="chartTitle">項目趨勢圖</h2><div class="meta" id="chartDesc">尚未選擇項目</div></div></div>
+    <div class="panelhead"><div><h2 id="chartTitle">項目趨勢圖</h2><div class="meta" id="chartDesc">尚未選擇項目</div></div><label class="sub">顯示範圍 <select id="range"><option value="1">1 分鐘</option><option value="3" selected>3 分鐘</option><option value="5">5 分鐘</option><option value="10">10 分鐘</option><option value="30">30 分鐘</option><option value="60">1 小時</option><option value="all">全部資料</option></select></label></div>
     <div class="bigvalue" id="currentValue">—</div>
     <div class="meta" id="currentTime">目前資料時間：—</div>
     <div class="chartbox"><canvas id="chart"></canvas></div>
@@ -233,12 +233,22 @@ function renderCurrent(){
  $("status").textContent=`資料 ${index+1} / ${rows.length} · 播放${timer?"中":"已暫停"}`;
  renderCards();renderChart();updateStats();checkAlert();
 }
+function getVisibleChartData(){
+ const endRow=rows[index];
+ if(!endRow)return [];
+ const endTime=parseTime(endRow.Time);
+ const range=$("range")?.value||"3";
+ let startTime=-Infinity;
+ if(range!=="all"&&!isNaN(endTime))startTime=endTime-Number(range)*60000;
+ return rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i}))
+  .filter(item=>Number.isFinite(item.value)&&(range==="all"||isNaN(endTime)||parseTime(item.row.Time)>=startTime));
+}
 function drawChart(){
  const canvas=$("chart"),ctx=canvas.getContext("2d"),box=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
  canvas.width=Math.max(1,box.width*dpr);canvas.height=Math.max(1,box.height*dpr);ctx.scale(dpr,dpr);
  const w=box.width,h=box.height,p={l:48,r:12,t:15,b:35};
  ctx.clearRect(0,0,w,h);
- const chartData=rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i})).filter(item=>Number.isFinite(item.value));
+ const chartData=getVisibleChartData();
  const vals=chartData.map(item=>item.value);
  if(vals.length<1){ctx.fillStyle="#9aacc4";ctx.fillText("等待資料…",p.l,40);return;}
  let min=Math.min(...vals),max=Math.max(...vals);if(min===max){min-=1;max+=1;}
@@ -271,13 +281,13 @@ function drawChart(){
 }
 function chartPointFromPointer(e){
  const canvas=$("chart"),box=canvas.getBoundingClientRect(),p={l:48,r:12};
- const chartData=rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i})).filter(item=>Number.isFinite(item.value));
+ const chartData=getVisibleChartData();
  if(!chartData.length)return -1;
  const plotWidth=Math.max(1,box.width-p.l-p.r),ratio=Math.max(0,Math.min(1,(e.clientX-box.left-p.l)/plotWidth));
  return Math.round(ratio*(chartData.length-1));
 }
 function showChartHover(){
- const chartData=rows.slice(0,index+1).map((row,i)=>({row,value:Number(row[selected.key]),rowIndex:i})).filter(item=>Number.isFinite(item.value));
+ const chartData=getVisibleChartData();
  if(chartHover<0||chartHover>=chartData.length)return;
  const item=chartData[chartHover];
  $("currentValue").textContent=fmt(item.value)+(selected.unit?" "+selected.unit:"");
@@ -302,12 +312,12 @@ chartCanvas.addEventListener("pointerleave",e=>{
 function renderChart(){
  chartHover=-1;
  $("chartTitle").textContent=selected.label+" 趨勢圖";
- $("chartDesc").textContent=selected.key+(selected.unit?" · 單位 "+selected.unit:"");
+ $("chartDesc").textContent=selected.key+(selected.unit?" · 單位 "+selected.unit:"")+" · 顯示範圍："+($("range").selectedOptions[0]?.textContent||"3 分鐘");
  if(rows.length){$("currentValue").textContent=fmt(rows[index][selected.key])+(selected.unit?" "+selected.unit:"");}
  drawChart();updateStats();checkAlert();
 }
 function stop(){if(timer){clearInterval(timer);timer=null;}if(rows.length)$("status").textContent=`資料 ${index+1} / ${rows.length} · 已暫停`;}
-function play(){if(!rows.length)return;stop();timer=setInterval(()=>{index=(index+1)%rows.length;renderCurrent();},Number($("speed").value));$("status").textContent=`資料 ${index+1} / ${rows.length} · 每 3 分鐘播放一筆`;}
+function play(){if(!rows.length)return;stop();timer=setInterval(()=>{index=(index+1)%rows.length;renderCurrent();},Number($("speed").value));$("status").textContent=`資料 ${index+1} / ${rows.length} · 每秒播放一筆`;}
 async function load(){
  try{
   const res=await fetch(FILE_NAME);if(!res.ok)throw new Error("找不到 Excel 檔案（HTTP "+res.status+"）");
@@ -330,6 +340,7 @@ document.querySelectorAll(".navbtn").forEach(b=>b.addEventListener("click",()=>{
 $("playBtn").addEventListener("click",play);$("pauseBtn").addEventListener("click",stop);
 $("restartBtn").addEventListener("click",()=>{stop();index=0;renderCurrent();play();});
 $("speed").addEventListener("change",()=>{if(timer)play();});
+$("range").addEventListener("change",()=>{chartHover=-1;renderChart();});
 $("applyFilter").addEventListener("click",applyDateFilter);
 $("clearFilter").addEventListener("click",()=>{$("dateStart").value="";$("dateEnd").value="";rows=allRows.slice();stop();index=0;renderCurrent();updateStats();});
 $("exportBtn").addEventListener("click",exportData);
